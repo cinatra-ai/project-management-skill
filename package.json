@@ -1,0 +1,21 @@
+{
+  "name": "@cinatra-ai/project-management-skill",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "Instructions for coordinating tasks and approvals from a Cinatra project template.",
+  "type": "module",
+  "files": [
+    "skills"
+  ],
+  "cinatra": {
+    "apiVersion": "cinatra.ai/v1",
+    "kind": "skill",
+    "vendor": {
+      "key": "cinatra-ai",
+      "name": "Cinatra"
+    },
+    "displayName": "Project Management Skill",
+    "skillRole": "injectable",
+    "dependencies": []
+  }
+}
