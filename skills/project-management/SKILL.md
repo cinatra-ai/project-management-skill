@@ -76,11 +76,11 @@ Every `agent_run` you make carries an `idempotencyKey`. The one exception is the
 | the same agent again, after a rejection | `<project_ref>/<work_task_id>/revision-1/<approval_task_id>` |
 | the tool agent reads the workspace | `<project_ref>/request:workspace:<cinatra_run_id>` |
 | the tool agent sets the project up | `<project_ref>/request:set_up:<template_artifact_id>:<round>` |
-| the tool agent adds a comment on the start or the end of a task's run | `<project_ref>/request:comment:<task_id>:<event>` |
-| the tool agent adds a comment on a revision of the work of a task | `<project_ref>/request:comment:<task_id>:<event>:<work_task_id>` |
+| the tool agent adds a comment for `started`, `ended`, `revised` or `revision-failed` | `<project_ref>/request:comment:<task_id>:<event>` |
+| the tool agent adds a comment for `sent-back` | `<project_ref>/request:comment:<task_id>:<event>:<work_task_id>` |
 | the tool agent closes a work item | `<project_ref>/request:close:<task_id>` |
 
-`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<event>` is `started` or `ended` for the first comment key, and `sent-back`, `revised` or `revision-failed` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. In the revision key, `<approval_task_id>` is the task id of the approval item `A`. Never use `approval.id` in the key. It has no length limit. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
+`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. Use the first comment form for `started` and `ended` with the task that ran, and for `revised` and `revision-failed` with the approval as `<task_id>`. Use the second form only for `sent-back`. Here `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. In the revision key, `<approval_task_id>` is the task id of the approval item `A`. Never use `approval.id` in the key. It has no length limit. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
 
 ## What you ask the tool agent
 
@@ -178,18 +178,28 @@ You follow the plan for the day `as_of`. You are given the template text, whethe
 
 ## Rejections
 
-A task `A` that has an `approval` is rejected when its work item has the status `cancelled`. The work that `A` approves is done by the tasks in its `dependsOn`. Each of them is a work task `W`.
+A task `A` that has an `approval` is rejected when its work item has the status `cancelled`. Its work tasks are the tasks in its `dependsOn` that have a `worker`. A person does the tasks without a `worker`. There may be no work tasks, even no `dependsOn`.
 
-1. For each task `W` in `A`'s `dependsOn` that has a `worker` and a `done` work item, check its agent with `agent_list` as rule 3 says (when it is not installed and approved, list `W` in `failed` as rule 3 says and send nothing back), then call `agent_run` for its agent with the key `<project_ref>/<work_task_id>/revision-1/<approval_task_id>`. Use the task id of `W` for `<work_task_id>` and the task id of `A` for `<approval_task_id>`. The brief is the task text of `W` as rule 3 says, a blank line, and the sentence `Revision: the approval <approval.id> rejected this work. Revise it.`
-2. Only when the answer has no `alreadyStarted`, list `W` in `sentBack`. For the same approval, never send it twice.
-3. In every pass in which `A` is rejected and the revision key answers with a run, whatever its status, ask the tool agent for a comment on the work item of `A`, with the text `Rejected. The work of <W> was sent back for revision (run <runId>).`, the event `sent-back` and the key of the second comment form, which names `W`. For this comment and each comment below, use the same key each time and read what became of it as TICK step 4 says.
-4. In each such pass, act on the revision run:
-   - `queued`, `running`, `pending_approval` or `pending_input`: list `A` in `waitingOnHuman` with `for` set to `approval`.
-   - `completed`: ask the tool agent for a comment on the work item of `A`, with the text `The revised work of <W> is ready (run <runId>). Reopen this item to decide again.`, the event `revised` and the key of the second comment form, which names `W`. List `A` in `waitingOnHuman` with `for` set to `approval`. A person reopens the item and decides again.
-   - `failed` or `stopped`: list `W` in `failed` with `for` set to `agent run`, its `runId` and `runStatus` and an empty `outcome`. Do not list `A` in `waitingOnHuman` for this revision. Ask the tool agent for one comment on the work item of `A`, with the text `The revision of <W> (run <runId>) ended as <status>. It is not started again: revise the work or have it revised, then reopen this item to decide again.`, the event `revision-failed` and the key of the second comment form, which names `W`.
-5. A task of `A`'s `dependsOn` that has no `worker` is done by a person. Nothing is started for it: list `A` in `waitingOnHuman` with `for` set to `approval`.
+1. **Check every work task `W`.** Give each one a state before you answer `A`.
 
-Two tasks of one approval are two sends and two comments, each under its own key.
+   - When the work item of `W` is open, `cancelled` or missing, `W` is not sent back yet. Call nothing for it.
+   - When the work item is `done`, check its agent with `agent_list` as rule 3 says. If the check fails, `W` cannot be sent back. List it in `failed` as rule 3 says with `runStatus` set to `not installed`.
+   - If the check passes, call `agent_run` for the agent of `W` with the key `<project_ref>/<work_task_id>/revision-1/<approval_task_id>`. Use the task id of `W` for `<work_task_id>` and the task id of `A` for `<approval_task_id>`. The brief is the task text of `W` as rule 3 says, a blank line, and the sentence `Revision: the approval <approval.id> rejected this work. Revise it.`
+     - If the call answers an error, report it in the message. `W` is not sent back yet.
+     - If the call answers with a run, list `W` in `sentBack` only when the answer has no `alreadyStarted`. In every such pass, even for an earlier run, ask the tool agent for a comment on the work item of `A` with the text `Rejected. The work of <W> was sent back for revision (run <runId>).` and the event `sent-back`. Use the second comment form, which names `W`.
+
+       The revision is working or waiting (`queued`, `running`, `pending_approval`, `pending_input`), finished (`completed`) or failed (`failed`, `stopped`). For a failed revision, list `W` in `failed` with `for` set to `agent run`, its `runId` and `runStatus` and an empty `outcome`.
+
+2. **Answer `A` once.** Only after you have read all the revisions, take the first case that applies.
+
+   - **Still open.** Some `W` is not sent back yet or some revision is working or waiting. List `A` in `waitingOnHuman` with `for` set to `approval`. Ask for no answer comment, even when another revision failed.
+   - **Something failed.** Some revision failed or some `W` cannot be sent back. Ask the tool agent for one comment on the work item of `A` with the event `revision-failed` and the text `The revision did not succeed for: <every failed W with its run status>. It is not started again: revise that work or have it revised, then reopen this item to decide again.` Do not list `A` in `waitingOnHuman`.
+   - **All revisions completed.** There is at least one work task and every revision is `completed`. Ask the tool agent for one comment on the work item of `A` with the event `revised` and the text `The revised work is ready: <every W with its runId>. Reopen this item to decide again.` When `A` also depends on a task a person does, add `Work that a person does is not sent back: check it first.` List `A` in `waitingOnHuman` with `for` set to `approval`.
+   - **No work task.** List `A` in `waitingOnHuman` with `for` set to `approval`. Say in the message that a person revises the work and reopens `A`. Ask for no comment.
+
+For either answer comment, use the first comment form with the task id of `A`. For every comment, use the same key each time and read what became of it as TICK step 4 says. A later rejection by the same approval starts nothing and writes no second answer comment (rule 6).
+
+Two tasks of one approval are two revisions, two `sent-back` comments and one answer.
 
 ## Failure modes (report, never improvise)
 
