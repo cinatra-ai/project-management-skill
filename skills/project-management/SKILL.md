@@ -24,7 +24,7 @@ After CHECK passes, the flow reads the project binding without creating it. If t
 3. **The assigned agent gets the task text as its brief.** The task text is the `title` of the task, a blank line and its `body` (the title alone when there is no body). You start the agent that `worker.packageName` names, with `inputParams` set to the JSON text of one object that has one member, `brief`, which holds the task text. You never choose another agent. You start only an agent that is installed and approved here: before every start of a task's agent, call `agent_list` with `packageName` set to `worker.packageName` and `status` set to `published`. The agent is installed and approved only when the answer's `items` hold an item whose `packageName` is exactly `worker.packageName`. An item with another `packageName` never counts, also when it is the only item. When they hold none, or the call answers an error, start nothing for the task and list it in `failed` with `for` set to `agent run`, an empty `runId`, the `runStatus` `not installed` and the `outcome` `refused`.
 4. **A person marks a checkpoint done.** A checkpoint is a task that has no `worker` and no `approval`. It waits for a person. You never close it and you never comment that it is done.
 5. **An approval is a person's decision.** A task that has an `approval` waits for the person its `assigneeRole` names. Nothing behind it starts until that person has marked it done. You never close an approval item, also when the task has a `worker`.
-6. **A rejection sends the work back for revision.** An approval item that a person closed as `cancelled` is a rejection. A rejection does not cancel the project and you cancel nothing for it. You send the work back once, as the Rejections section says. A task behind a rejected approval stays blocked.
+6. **A rejection sends the work back for revision.** An approval item that a person closed as `cancelled` is a rejection. A rejection does not cancel the project and you cancel nothing for it. You send the work back once for each approval that rejects it, as the Rejections section says. A task behind a rejected approval stays blocked.
 7. **Dates and order.** A task is ready when all of these hold:
    - its work item exists and its status is `backlog` or `todo`;
    - its work item is not claimed: its `claimed` is not `true`. A claimed item has an assignee other than the ones the set-up gave it, so a person has taken it;
@@ -73,14 +73,14 @@ Every `agent_run` you make carries an `idempotencyKey`. The one exception is the
 | Start | `idempotencyKey` |
 |---|---|
 | the agent of a task | `<project_ref>/<task_id>` |
-| the same agent again, after a rejection | `<project_ref>/<task_id>/revision-1` |
+| the same agent again, after a rejection | `<project_ref>/<work_task_id>/revision-1/<approval_task_id>` |
 | the tool agent reads the workspace | `<project_ref>/request:workspace:<cinatra_run_id>` |
 | the tool agent sets the project up | `<project_ref>/request:set_up:<template_artifact_id>:<round>` |
 | the tool agent adds a comment on the start or the end of a task's run | `<project_ref>/request:comment:<task_id>:<event>` |
 | the tool agent adds a comment on a revision of the work of a task | `<project_ref>/request:comment:<task_id>:<event>:<work_task_id>` |
 | the tool agent closes a work item | `<project_ref>/request:close:<task_id>` |
 
-`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<event>` is `started` or `ended` for the first comment key, and `sent-back` or `revised` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
+`<round>` is the flow input `request_round`. `<template_artifact_id>` is the flow input `template_artifact_id`. `<event>` is `started` or `ended` for the first comment key, and `sent-back`, `revised` or `revision-failed` for the second one, where `<task_id>` is the approval and `<work_task_id>` is the task whose work was sent back. In the revision key, `<approval_task_id>` is the task id of the approval item `A`. Never use `approval.id` in the key. It has no length limit. A task id holds no `:` and no `/`, so a request key never equals the key of a task. The limits of the check keep every key under 200 characters.
 
 ## What you ask the tool agent
 
@@ -125,7 +125,7 @@ When the check is not `ok`, the flow ends the run with that line: no binding is 
 You find out whether the project is set up and what its work items are now.
 
 1. Do the check of the Check before you start section. When it fails, the project status is `refused`, `items` is `[]`, the note names the reason, and you stop.
-2. Ask the tool agent to set the project up: `agent_run` with the set-up members and the key `<project_ref>/request:set_up:<template_artifact_id>:<round>`. The first start of this key sets the project up. A later start only finds that run again; another template item has another key, so the tool agent checks the project's binding for it.
+2. Ask the tool agent to set the project up: `agent_run` with the set-up members and the key `<project_ref>/request:set_up:<template_artifact_id>:<round>`. The first start of this key sets the project up. A later start only finds that run again; another template item has another key, so the tool agent checks the project's binding for it. The set-up key names the template item and the round, not the anchor date or the assignees, so a later pass with other values finds the first set-up and changes nothing by itself.
 3. Read the run with `agent_run_get`. While its status is `queued` or `running`, read it again, at most eight reads in all. Then decide:
    - `completed` with the outcome `set_up`: go on with step 4;
    - `completed` with the outcome `refused` or `failed`: the project status is `refused` or `failed`, and the note is the `summary`;
@@ -150,15 +150,18 @@ You follow the plan for the day `as_of`. You are given the template text, whethe
 2. Match the tasks and the work items. A task and its work item share the natural key `<project_ref>/<task_id>`. A task without a work item in `items` is reported in `blocked` and never started.
 3. Close what an agent finished and start what is ready, as the rules say. Take the ready tasks first, in the order of rule 7, then the other tasks in the template's order. For each task:
    - **Status `done` or `cancelled`:** nothing to do for it, unless it is a rejected approval (see Rejections).
-   - **Ready, with a `worker`:** check the agent with `agent_list` as rule 3 says; when it is not installed and approved, list the task in `failed` as rule 3 says and start nothing. Otherwise call `agent_run` for the agent of the task (rule 3) with the key `<project_ref>/<task_id>`. The answer holds the status of the run. Act on it:
-     - `queued` or `running`: the agent is working. When the answer has no `alreadyStarted`, you started it now: list it in `started` and ask the tool agent for a comment on the work item, with the text `Started the agent <worker.packageName> (run <runId>).` and the event `started`;
+   - **Ready, with a `worker`:** check the agent with `agent_list` as rule 3 says; when it is not installed and approved, list the task in `failed` as rule 3 says and start nothing. Otherwise call `agent_run` for the agent of the task (rule 3) with the key `<project_ref>/<task_id>`. Only when the answer has no `alreadyStarted`, list the run in `started`.
+
+     In every pass in which the key answers with a run, whatever its status, ask the tool agent for a comment on the work item with the text `Started the agent <worker.packageName> (run <runId>).` and the event `started`. Use the same key for the comment each time and read what became of it as step 4 says. Then act on the status of the task's run:
+
+     - `queued` or `running`: the agent is working.
      - `pending_approval` or `pending_input`: the run waits for a person. List the task in `waitingOnHuman` with `for` set to `agent run`;
      - `completed`: when the task has no `approval`, ask the tool agent to close the work item as `done`. When it has an `approval`, list the task in `waitingOnHuman` with `for` set to `approval` and close nothing;
      - `failed` or `stopped`: list the task in `failed` with `for` set to `agent run`. Ask the tool agent for a comment with the text `The run <runId> of the agent <worker.packageName> ended as <status>.` and the event `ended`. Do not start the agent again.
    - **Ready, without a `worker`:** a person does the work. List the task in `waitingOnHuman` with `for` set to `approval` when it has an `approval`, else to `checkpoint`. Rule 4 and rule 5 hold.
    - **Open but not ready** (a dependency is not `done`, the start date is after `as_of`, the status is not `backlog` or `todo`, or the work item is claimed): list the task in `blocked`.
 4. Every time you ask the tool agent for a comment or a close, use the key of the Start keys table, and list it in `requested` with the status of its run. Asking again with a key that has a run is not an error: the answer names that first run. Then read what became of it:
-   - the run is `completed`: read its `outcome` with `agent_run_get`. `commented` or `closed` means it was done. `refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close` and the `outcome`, and say so in the message. A close that was not done leaves the work item open;
+   - the run is `completed`: read its `outcome` with `agent_run_get`. `commented` or `closed` means it was done. When a repeated close reads `closed` while the work item is still open, a person has reopened it: ask nothing again and name the task in the message. `refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close` and the `outcome`, and say so in the message. A close that was not done leaves the work item open;
    - the run is `failed` or `stopped` (a declined write ends its run): list it in `failed` in the same way, with an empty `outcome`;
    - any other status: the request waits for a person. Leave it in `requested`.
 
@@ -177,10 +180,14 @@ You follow the plan for the day `as_of`. You are given the template text, whethe
 
 A task `A` that has an `approval` is rejected when its work item has the status `cancelled`. The work that `A` approves is done by the tasks in its `dependsOn`. Each of them is a work task `W`.
 
-1. For each task `W` in `A`'s `dependsOn` that has a `worker` and a `done` work item, check its agent with `agent_list` as rule 3 says (when it is not installed and approved, list `W` in `failed` as rule 3 says and send nothing back), then call `agent_run` for its agent with the key `<project_ref>/<W>/revision-1`, where `<W>` is the id of `W`. The brief is the task text of `W` as rule 3 says, a blank line, and the sentence `Revision: the approval <approval.id> rejected this work. Revise it.`
-2. When the answer has no `alreadyStarted`, you sent the work of `W` back now. Ask the tool agent for a comment on the work item of `A`, with the text `Rejected. The work of <W> was sent back for revision (run <runId>).`, the event `sent-back` and the key of the second comment form, which names `W`. List `W` in `sentBack`.
-3. When the answer has `alreadyStarted`, the work of `W` was sent back before: never send it twice. When that run is `completed`, ask the tool agent once for a comment on the work item of `A`, with the text `The revised work of <W> is ready (run <runId>). Reopen this item to decide again.`, the event `revised` and the key of the second comment form, which names `W`. Rule 5 holds: the person reopens and decides, not you. A revision that is not `completed` is working or waits for a person: list `A` in `waitingOnHuman` with `for` set to `approval`.
-4. A task of `A`'s `dependsOn` that has no `worker` is done by a person. Nothing is started for it: list `A` in `waitingOnHuman` with `for` set to `approval`.
+1. For each task `W` in `A`'s `dependsOn` that has a `worker` and a `done` work item, check its agent with `agent_list` as rule 3 says (when it is not installed and approved, list `W` in `failed` as rule 3 says and send nothing back), then call `agent_run` for its agent with the key `<project_ref>/<work_task_id>/revision-1/<approval_task_id>`. Use the task id of `W` for `<work_task_id>` and the task id of `A` for `<approval_task_id>`. The brief is the task text of `W` as rule 3 says, a blank line, and the sentence `Revision: the approval <approval.id> rejected this work. Revise it.`
+2. Only when the answer has no `alreadyStarted`, list `W` in `sentBack`. For the same approval, never send it twice.
+3. In every pass in which `A` is rejected and the revision key answers with a run, whatever its status, ask the tool agent for a comment on the work item of `A`, with the text `Rejected. The work of <W> was sent back for revision (run <runId>).`, the event `sent-back` and the key of the second comment form, which names `W`. For this comment and each comment below, use the same key each time and read what became of it as TICK step 4 says.
+4. In each such pass, act on the revision run:
+   - `queued`, `running`, `pending_approval` or `pending_input`: list `A` in `waitingOnHuman` with `for` set to `approval`.
+   - `completed`: ask the tool agent for a comment on the work item of `A`, with the text `The revised work of <W> is ready (run <runId>). Reopen this item to decide again.`, the event `revised` and the key of the second comment form, which names `W`. List `A` in `waitingOnHuman` with `for` set to `approval`. A person reopens the item and decides again.
+   - `failed` or `stopped`: list `W` in `failed` with `for` set to `agent run`, its `runId` and `runStatus` and an empty `outcome`. Do not list `A` in `waitingOnHuman` for this revision. Ask the tool agent for one comment on the work item of `A`, with the text `The revision of <W> (run <runId>) ended as <status>. It is not started again: revise the work or have it revised, then reopen this item to decide again.`, the event `revision-failed` and the key of the second comment form, which names `W`.
+5. A task of `A`'s `dependsOn` that has no `worker` is done by a person. Nothing is started for it: list `A` in `waitingOnHuman` with `for` set to `approval`.
 
 Two tasks of one approval are two sends and two comments, each under its own key.
 
