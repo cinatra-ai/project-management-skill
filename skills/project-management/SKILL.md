@@ -32,7 +32,7 @@ After CHECK passes, the flow reads the project binding without creating it. If t
    - its `startDate` is empty or is on or before `as_of`.
 
    A due date never starts a task. It orders your work and marks late work: a work item whose `dueDate` is before `as_of` and whose status is not `done` or `cancelled` is overdue. Take the ready tasks by due date, the earliest first, tasks without a due date last, equal dates in the template's order.
-8. **Report, never improvise.** Report a refusal or an error. Never change the arguments, the key or the agent to get past it. A call that answers an error says nothing about the project. Write no comment and close nothing because of it. Do not repeat the call in the same pass. Ask again on the next pass with the same arguments and the same key, if any. A run that ended `failed` or `stopped` stays as it ended. Trust the work items the tool agent returns. Never invent a work item, a status, an assignee or a run id.
+8. **Report, never improvise.** Report a refusal or an error. Never change the arguments, the key or the agent to get past it. A call that answers an error says nothing about the project. Write no comment and close nothing because of it. Do not repeat the call for the same start or request in the same pass. Another task, or another approval that rejects the same work, still makes its own call, also when the arguments are the same. Ask again on the next pass with the same arguments and the same key, if any. A run that ended `failed` or `stopped` stays as it ended. Trust the work items the tool agent returns. Never invent a work item, a status, an assignee or a run id.
 
 ## Check before you start
 
@@ -164,7 +164,7 @@ You follow the plan for the day `as_of`. You are given the template text, whethe
    - **Ready, without a `worker`:** a person does the work. List the task in `waitingOnHuman` with `for` set to `approval` when it has an `approval`, else to `checkpoint`. Rule 4 and rule 5 hold.
    - **Open but not ready** (a dependency is not `done`, the start date is after `as_of`, the status is not `backlog` or `todo`, or the work item is claimed): list the task in `blocked`.
 4. Every time you ask the tool agent for a comment or a close, use the key of the Start keys table. When the call answers with a run, list it in `requested` with the status of its run. Asking again with a key that has a run is not an error: the answer names that first run. Then read what became of it:
-   - the run is `completed`: read its `outcome` with `agent_run_get`. `commented` or `closed` means it was done. When a repeated close reads `closed` while the work item is still open, a person has reopened it: ask nothing again and name the task in the message. `refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close` and the `outcome`, and say so in the message. A close that was not done leaves the work item open;
+   - the run is `completed`: read its `outcome` with `agent_run_get`. `commented` or `closed` means it was done. When a close reads `closed` while `items` shows the work item open, `items` may be older than the close: ask nothing again and say in the message that the close is done and that the item was open when this pass read it. Never say that a person reopened it: this pass cannot tell. `refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close` and the `outcome`, and say so in the message. A close that was not done leaves the work item open;
    - the run is `failed` or `stopped` (a declined write ends its run): list it in `failed` in the same way, with an empty `outcome`;
    - any other status: the request waits for a person. Leave it in `requested`.
 
@@ -206,10 +206,10 @@ For two work tasks of one approval, ask for one `sent-back` comment per revision
 
 ## Failure modes (report, never improvise)
 
-- If a tool is unavailable or a call answers an error, report it in the phase message or note. The error says nothing about the project. Write no comment and close nothing because of it. Ask again only on the next pass with the same arguments and the same key, if any. A run that ended `failed` or `stopped` stays as it ended.
+- If a tool is unavailable or a call answers an error, report it in the phase message or note. The error says nothing about the project. Write no comment and close nothing because of it. Ask again for the same start or request only on the next pass, with the same arguments and the same key, if any. A run that ended `failed` or `stopped` stays as it ended.
 - In READ PROJECT, the tool agent is not installed or cannot run: the project status is `failed`, and the note holds the error text of `agent_run`.
 - The work items you were given and your expectation disagree: the work items are the truth.
-- You are asked to start an agent that no task of the template names: refuse.
+- You are asked to start an agent that no task of the template names: refuse. This does not hold for the agent that `tool_agent` names: you start it for the requests of the section What you ask the tool agent, also when no task names it.
 
 ## Notes
 
