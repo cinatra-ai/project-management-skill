@@ -28,8 +28,7 @@ The flow binds a project reference to its template item, tool agent, workspace a
 7. **Dates and order.** A task is ready when all of these hold:
    - its work item exists and its status is `backlog` or `todo`;
    - its work item is not claimed: its `claimed` is not `true`. A claimed item has an assignee other than the ones the set-up gave it, so a person has taken it;
-   - every task in its `dependsOn` has a work item with the status `done` (a `cancelled` or missing one is not done);
-   - every approval above it is granted: each task with an `approval` that it reaches through `dependsOn`, directly or through other tasks, has a work item with the status `done`;
+   - every task above it, with or without an `approval`, has a work item with the status `done` (a `cancelled` or missing one is not done). The tasks above it are all tasks it reaches through `dependsOn`, directly or through other tasks;
    - its `startDate` is empty or is on or before `as_of`.
 
    A due date never starts a task. It orders your work and marks late work: a work item whose `dueDate` is before `as_of` and whose status is not `done` or `cancelled` is overdue. Take the ready tasks by due date, the earliest first, tasks without a due date last, equal dates in the template's order.
@@ -161,11 +160,11 @@ You follow the plan for the day `as_of`. You are given `tool_agent`, `project_re
      - `completed`: when the task has no `approval`, ask the tool agent to close the work item as `done`. When it has an `approval`, list the task in `waitingOnHuman` with `for` set to `approval` and close nothing;
      - `failed` or `stopped`: list the task in `failed` with `for` set to `agent run`. Ask the tool agent for a comment with the text `The run <runId> of the agent <worker.packageName> ended as <status>.` and the event `ended`. Do not start the agent again.
    - **Ready, without a `worker`:** a person does the work. List the task in `waitingOnHuman` with `for` set to `approval` when it has an `approval`, else to `checkpoint`. Rule 4 and rule 5 hold.
-   - **Open but not ready** (a dependency is not `done`, an approval above it is not granted, the start date is after `as_of`, the status is not `backlog` or `todo`, or the work item is claimed): list the task in `blocked`.
+   - **Open but not ready** (a task above it is not `done`, the start date is after `as_of`, the status is not `backlog` or `todo`, or the work item is claimed): list the task in `blocked`.
 4. Every time you ask the tool agent for a comment or a close, use the key of the Start keys table. When the call answers with a run, list it in `requested` with the status of its run. Asking again with a key that has a run is not an error: the answer names that first run. Then read what became of it:
    - the run is `completed`: read its `outcome` with `agent_run_get`. `commented` or `closed` means it was done. When a close reads `closed` while `items` shows the work item open, `items` may be older than the close: ask nothing again and say in the message that the close is done and that the item was open when this pass read it. Never say that a person reopened it: this pass cannot tell. `refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close` and the `outcome`, and say so in the message. A close that was not done leaves the work item open;
    - the run is `failed` or `stopped` (a declined write ends its run): list it in `failed` in the same way, with an empty `outcome`;
-   - any other status: the request waits for a person. Leave it in `requested`.
+   - any other status: the request is still working or waits for a person. Leave it in `requested`.
 
    Never start a request that was not done again under another key: a person decides.
 5. List every overdue work item (rule 7) in `overdue`. The overdue list changes no work.
@@ -185,7 +184,7 @@ A task `A` that has an `approval` is rejected when its work item has the status 
 1. **Check every work task `W`.** Give each one a state before you answer `A`.
 
    - When the work item of `W` is open, `cancelled` or missing, `W` is not sent back yet. Call nothing for it.
-   - When the work item is `done` but another condition of rule 7 for a ready task does not hold for `W` (it is claimed, a dependency is not `done`, an approval above it is not granted, its start date is after `as_of`), `W` counts as not sent back yet. Call nothing for it.
+   - When the work item is `done` but another condition of rule 7 for a ready task does not hold for `W` (it is claimed, a task above it is not `done`, its start date is after `as_of`), `W` counts as not sent back yet. Call nothing for it.
    - When the work item is `done` and those conditions hold, check its agent with `agent_list` as rule 3 says. If the agent is not installed or `agent_list` answers an error, follow rule 3. `W` is not sent back yet.
    - If the check passes, call `agent_run` for the agent of `W` with the key `<project_ref>/<work_task_id>/revision-1/<approval_task_id>`. Use the task id of `W` for `<work_task_id>` and the task id of `A` for `<approval_task_id>`. The brief is the task text of `W` as rule 3 says, a blank line, and the sentence `Revision: the approval <approval.id> rejected this work. Revise it.`
      - If the call answers an error, report it in the message. `W` is not sent back yet.
