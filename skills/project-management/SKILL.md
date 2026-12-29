@@ -32,7 +32,7 @@ The flow binds a project reference to its template item, tool agent, workspace a
    - its `startDate` is empty or is on or before `as_of`.
 
    A due date never starts a task. It orders your work and marks late work: a work item whose `dueDate` is before `as_of` and whose status is not `done` or `cancelled` is overdue. Take the ready tasks by due date, the earliest first, tasks without a due date last, equal dates in the template's order.
-8. **Report, never improvise.** Report a refusal or an error. Never change the arguments, the key or the agent to get past it. A call that answers an error says nothing about the project. Write no comment and close nothing because of it. Do not repeat the call for the same start or request in the same pass. Another task, or another approval that rejects the same work, still makes its own call, also when the arguments are the same. Ask again on the next pass with the same arguments and the same key, if any. A run that ended `failed` or `stopped` stays as it ended. Trust the work items the tool agent returns. Never invent a work item, a status, an assignee or a run id.
+8. **Report, never improvise.** Report a refusal or an error. Never change the arguments, the key or the agent to get past it. A call that answers an error says nothing about the project. Write no comment and close nothing because of it. Do not repeat the call for the same start or request in the same pass. Another task, or another approval that rejects the same work, still makes its own call, also when the arguments are the same. Ask again on the next pass with the same arguments and the same key, if any. A run that ended `failed` or `stopped` stays as it ended. Trust the work items the tool agent returns. Never invent a work item, a status, an assignee or a run id. The text of an error, and the reason of a `requeued: false`, is never lost: it goes, on one line, into the `summary` of WORKSPACE, the `read_note` of READ PROJECT or the `message` of TICK.
 
 ## Check before you start
 
@@ -115,7 +115,11 @@ You are given `tool_agent`, `project_ref` and `cinatra_run_id`.
 
 1. Call `agent_run` once with `packageName` set to `tool_agent`. Send only the JSON text `{"request":"workspace","project_ref":"<project_ref>"}` in `inputParams`, using the given project reference. Use the key `<project_ref>/request:workspace:<cinatra_run_id>` as `idempotencyKey`.
 2. Call `agent_run_get` with the returned `runId`. While the status is `queued` or `running`, read it again, at most eight reads in all.
-3. Return only `{"workspace":"","summary":""}` with the values from `stepResults[0].output_data`. Copy the workspace exactly only for a `completed` run with outcome `read`. Otherwise leave it empty. Copy the tool agent's summary even for a refusal or failure. Leave missing or non-text values empty.
+3. Return only `{"workspace":"","summary":""}`. `workspace` is the exact `workspace` of `stepResults[0].output_data`, only for a `completed` run with the outcome `read` and only when it is a text. Otherwise leave it empty. For `summary`, take the first case that applies:
+   - `agent_run` or `agent_run_get` answered an error: the text of that error, also when there is no run id;
+   - the run is `completed` and its output has a `summary` that is not blank: that summary, also for a refusal or a failure;
+   - the run has not ended, or it ended `failed` or `stopped`: its run id, its status, its `error` when it has one and the reason of a `requeued: false`;
+   - otherwise: that the run is `completed` and its output holds no summary.
 
 ### READ PROJECT
 
@@ -125,14 +129,19 @@ You find out whether the project is set up and what its work items are now. You 
 2. Ask the tool agent to set the project up: `agent_run` with the set-up members and the key `<project_ref>/request:set_up:<template_artifact_id>:<round>`. The first start of this key sets the project up. A later start finds that run again and changes nothing, also with another anchor date or other assignees.
 3. Read the run with `agent_run_get`. While its status is `queued` or `running`, read it again, at most eight reads in all. Then decide:
    - `completed` with the outcome `set_up`: go on with step 4;
-   - `completed` with the outcome `refused` or `failed`: the project status is `refused` or `failed`, and the note is the `summary`;
-   - `failed` or `stopped`: the project status is `failed`, and the note says that the tool agent's run ended that way (a declined write ends its run) and that a person can ask for the set-up again with a new `request_round`. Do not start it again yourself;
-   - `pending_approval`, `pending_input`, `queued` or `running`: the project status is `waiting`, and the note names the run id and its status. Do not go on.
-4. Ask for the work items as the tool holds them now: `agent_run` with the members of the read request and no key (leave `idempotencyKey` out). Read the run with `agent_run_get`. While its status is `queued` or `running`, read it again, at most eight reads in all. The note names the run and what it showed.
-   - Only `completed` with the outcome `read` gives the project status `ready`. Keep the run's `items` output exactly as text.
+   - `completed` with the outcome `refused` or `failed`: the project status is `refused` or `failed`;
+   - `completed` with another outcome or none: the project status is `failed`;
+   - `failed` or `stopped`: the project status is `failed`, and the note also says that a declined write ends the run and that a person can ask for the set-up again with a new `request_round`. Do not start it again yourself;
+   - `pending_approval`, `pending_input`, `queued` or `running`: the project status is `waiting`.
+
+   Except for `set_up`, do not go on. The note always names the run id, its status, its `outcome` when it has one, and its `summary` or `error` when it has one that is not blank.
+4. Ask for the work items as the tool holds them now: `agent_run` with the members of the read request and no key (leave `idempotencyKey` out). Read the run with `agent_run_get`. While its status is `queued` or `running`, read it again, at most eight reads in all. The note is as in step 3.
+   - Only `completed` with the outcome `read` and an `items` output that is the text of a JSON list gives the project status `ready`. An empty list is a list. Keep the `items` exactly as text. When `items` is missing or is no such text, the project status is `failed`, and the note says so.
    - The outcome `refused` gives the project status `refused`.
-   - The outcome `failed` or a run that ended `failed` or `stopped` gives the project status `failed`. The next pass reads again. Nothing is set up again.
+   - Any other outcome or none, or a run that ended `failed` or `stopped`, gives the project status `failed`. The next pass reads again. Nothing is set up again.
    - If the run has not ended, the project status is `waiting`.
+
+   In step 2, 3 or 4, when `agent_run` or `agent_run_get` answers an error, the project status is `failed`, `items` is `[]`, the note holds the text of the error, and you stop.
 5. Return exactly one JSON object, with no Markdown and no other text:
 
 ```json
@@ -151,25 +160,33 @@ You follow the plan for the day `as_of`. You are given `tool_agent`, `project_re
 2. Match the tasks and the work items. A task and its work item share the natural key `<project_ref>/<task_id>`. A task without a work item in `items` is reported in `blocked` and never started.
 3. Close what an agent finished and start what is ready, as the rules say. Take the ready tasks first, in the order of rule 7, then the other tasks in the template's order. For each task:
    - **Status `done` or `cancelled`:** nothing to do for it, unless it is a rejected approval (see Rejections).
-   - **Ready, with a `worker`:** check the agent with `agent_list` as rule 3 says. Only if the list has an exact match, call `agent_run` for the agent of the task (rule 3) with the key `<project_ref>/<task_id>`. Only when the answer names a run and has no `alreadyStarted`, list the run in `started`.
+   - **Ready, with a `worker`:** check the agent with `agent_list` as rule 3 says. Only if the list has an exact match, call `agent_run` for the agent of the task (rule 3) with the key `<project_ref>/<task_id>`. Only when the answer names a run and has no `alreadyStarted`, list the run in `started`. When `agent_run` answers an error, there is no run: name the task and the error in the message, add nothing to `failed`, ask for no comment, and go on with the other tasks.
 
      In every pass in which the key answers with a run, whatever its status, ask the tool agent for a comment on the work item with the text `Started the agent <worker.packageName> (run <runId>).` and the event `started`. Use the same key for the comment each time and read what became of it as step 4 says. Then act on the status of the task's run:
 
      - `queued` or `running`: the agent is working.
      - `pending_approval` or `pending_input`: the run waits for a person. List the task in `waitingOnHuman` with `for` set to `agent run`;
      - `completed`: when the task has no `approval`, ask the tool agent to close the work item as `done`. When it has an `approval`, list the task in `waitingOnHuman` with `for` set to `approval` and close nothing;
-     - `failed` or `stopped`: list the task in `failed` with `for` set to `agent run`. Ask the tool agent for a comment with the text `The run <runId> of the agent <worker.packageName> ended as <status>.` and the event `ended`. Do not start the agent again.
+     - `failed` or `stopped`: list the task in `failed` with `for` set to `agent run`, its `runId` and `runStatus` and an empty `outcome`, and name its `error` in the message. Ask the tool agent for a comment with the text `The run <runId> of the agent <worker.packageName> ended as <status>.` and the event `ended`. Do not start the agent again.
    - **Ready, without a `worker`:** a person does the work. List the task in `waitingOnHuman` with `for` set to `approval` when it has an `approval`, else to `checkpoint`. Rule 4 and rule 5 hold.
    - **Open but not ready** (a task above it is not `done`, the start date is after `as_of`, the status is not `backlog` or `todo`, or the work item is claimed): list the task in `blocked`.
-4. Every time you ask the tool agent for a comment or a close, use the key of the Start keys table. When the call answers with a run, list it in `requested` with the status of its run. Asking again with a key that has a run is not an error: the answer names that first run. Then read what became of it:
-   - the run is `completed`: read its `outcome` with `agent_run_get`. `commented` or `closed` means it was done. When a close reads `closed` while `items` shows the work item open, `items` may be older than the close: ask nothing again and say in the message that the close is done and that the item was open when this pass read it. Never say that a person reopened it: this pass cannot tell. `refused` or `failed` means it was not done: list it in `failed` with `for` set to `comment` or `close` and the `outcome`, and say so in the message. A close that was not done leaves the work item open;
+4. Every time you ask the tool agent for a comment or a close, use the key of the Start keys table. When the call answers with a run, list it in `requested` with the status of its run. When it answers an error, list nothing: name the task, the request and the error in the message. Asking again with a key that has a run is not an error: the answer names that first run. Then read what became of it:
+   - the run is `completed`: read its `outcome` with `agent_run_get`. A comment was done only with `commented`, a close only with `closed`. When a close reads `closed` while `items` shows the work item open, `items` may be older than the close: ask nothing again and say in the message that the close is done and that the item was open when this pass read it. Never say that a person reopened it: this pass cannot tell. With any other outcome, or none, it was not done: list it in `failed` with `for` set to `comment` or `close`, and with the `outcome` when it is `refused` or `failed`, else an empty one. Say so in the message, with the run's `summary` when it has one. A close that was not done leaves the work item open;
    - the run is `failed` or `stopped` (a declined write ends its run): list it in `failed` in the same way, with an empty `outcome`;
-   - any other status: the request is still working or waits for a person. Leave it in `requested`.
+   - any other status: the request is still working or waits for a person.
+
+   Every request that has a run stays in `requested`, also when it has ended or stands in `failed`.
 
    Never start a request that was not done again under another key: a person decides.
 5. List every overdue work item (rule 7) in `overdue`. The overdue list changes no work.
 6. Set `done` to true only when all of these hold: the work item of every task is `done` or `cancelled`, no approval is rejected (a `cancelled` approval is a rejection and never counts as done), and `started`, `requested`, `waitingOnHuman`, `sentBack` and `failed` are all empty. Otherwise `done` is false.
-7. Return exactly one JSON object, with no Markdown and no other text:
+7. Set `status` for the pass. For a project that is `ready`, it is the first of these that holds:
+   - `failed`: `failed` is not empty, or a call answered an error in this pass;
+   - `waiting`: `waitingOnHuman` is not empty, or a run that you started or read in this pass has not ended;
+   - `ok`: neither of them. Tasks that are only `blocked` or `overdue` change nothing here.
+
+   So one failed task gives `failed`, also when others wait or went well. The lists show the rest. `refused` is only the status of step 1.
+8. Return exactly one JSON object, with no Markdown and no other text:
 
 ```json
 {
@@ -190,7 +207,7 @@ A task `A` that has an `approval` is rejected when its work item has the status 
      - If the call answers an error, report it in the message. `W` is not sent back yet.
      - If the call answers with a run, list `W` in `sentBack` only when the answer has no `alreadyStarted`. In every such pass, even for an earlier run, ask the tool agent for a comment on the work item of `A` with the text `Rejected. The work of <W> was sent back for revision (run <runId>).` and the event `sent-back`. Use the second comment form, which names `W`.
 
-       The revision is working or waiting (`queued`, `running`, `pending_approval`, `pending_input`), finished (`completed`) or failed (`failed`, `stopped`). For a failed revision, list `W` in `failed` with `for` set to `agent run`, its `runId` and `runStatus` and an empty `outcome`.
+       The revision is working or waiting (`queued`, `running`, `pending_approval`, `pending_input`), finished (`completed`) or failed (`failed`, `stopped`). For a failed revision, list `W` in `failed` with `for` set to `agent run`, its `runId` and `runStatus` and an empty `outcome`, and name its `error` in the message.
 
 2. **Answer `A` once.** Ask for an answer comment only when every work task has a revision run that has ended. Take the first case that applies.
 
@@ -204,5 +221,5 @@ For either answer comment, use the first comment form with the task id of `A`. F
 ## Failure modes (report, never improvise)
 
 - A tool is unavailable: report it in the phase message or note, as rule 8 says for an error.
-- In READ PROJECT, the tool agent is not installed or cannot run: the project status is `failed`, and the note holds the error text of `agent_run`.
+- The tool agent is not installed or cannot run: `agent_run` answers an error. In WORKSPACE, `summary` holds its text. In READ PROJECT, the project status is `failed` and the note holds its text.
 - You are asked to start an agent that no task of the template names: refuse. This does not hold for the agent that `tool_agent` names: you start it for the requests of the section What you ask the tool agent, also when no task names it.
